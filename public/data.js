@@ -80,6 +80,10 @@ function semverKey(tag) {
   const m = /^v(\d+)\.(\d+)\.(\d+)(.*)$/.exec(tag);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ? 0 : 1] : [-1, -1, -1, 0];
 }
+function nextPatch(tag) {
+  const [x, y, z] = semverKey(tag);
+  return `v${x}.${y}.${z + 1}`;
+}
 function latestTag(tags) {
   return [...tags].sort((a, b) => {
     const x = semverKey(a.name);
@@ -88,6 +92,13 @@ function latestTag(tags) {
     return 0;
   })[0];
 }
+
+function pinOf(myst) {
+  const v = myst?.project?.options?.['oaktree-sapling']?.version;
+  return typeof v === 'string' && v ? v : null;
+}
+const labelsNewVersion = (pin) => !pin || (oak.compareEngineVersions(pin, oak.LABEL_EDITOR_ACTION_UNTIL) ?? -1) < 0;
+const isOldPin = (pin) => !!pin && (oak.compareEngineVersions(pin, oak.DEPOSIT_MIN_VERSION) ?? -1) < 0;
 
 export function zenodoFor(doi) {
   for (const [prefix, host] of oak.ZENODO_HOSTS) {
@@ -206,7 +217,7 @@ function checksSummary(checkRuns, held) {
 }
 
 async function loadPr(pr, ctx) {
-  const { repo, runs, gated, zen } = ctx;
+  const { repo, runs, gated, zen, pin } = ctx;
   const sha = pr.head.sha;
   const held = runs.find((r) => r.head_sha === sha && r.status === 'action_required') ?? null;
   const [checkRes, files] = await Promise.all([
@@ -227,7 +238,7 @@ async function loadPr(pr, ctx) {
     checks: checksSummary(checkRuns, held),
     heldRun: held?.html_url ?? null,
     noJournalChecks: bot && !held && !checkRuns.some((r) => r.name === oak.REQUIRED_CHECK),
-    newVersion: labels.includes(oak.LABEL_EDITOR_ACTION) ? zen?.recordUrl ?? null : undefined,
+    newVersion: labels.includes(oak.LABEL_EDITOR_ACTION) && labelsNewVersion(pin) ? zen?.recordUrl ?? null : undefined,
     gated: (files ?? []).map((f) => f.filename).filter(gated),
     approved: false,
   };
@@ -255,11 +266,12 @@ async function loadZenodo(zen) {
 export async function loadPaper(p, j) {
   const { repo } = p;
   const base = { ...p, url: `https://github.com/${repo}` };
-  const [refs, pulls, issues, runsRes] = await Promise.all([
+  const [refs, pulls, issues, runsRes, workflowsRes] = await Promise.all([
     gh(`/repos/${repo}/git/refs?per_page=100`),
     gh(`/repos/${repo}/pulls?state=open&per_page=50`),
     gh(`/repos/${repo}/issues?state=open&labels=${oak.LABEL_ZENODO_FAILED}&per_page=20`),
     gh(`/repos/${repo}/actions/runs?per_page=100`),
+    gh(`/repos/${repo}/actions/workflows?per_page=100`),
   ]);
   if (pulls === null) return { ...base, error: 'Repo not found or not public.' };
   if (!refs) return { ...base, error: 'Repo is empty.' };
@@ -284,9 +296,12 @@ export async function loadPaper(p, j) {
   const doi = typeof project.doi === 'string' && project.doi.trim() ? project.doi.trim() : null;
   const zen = doi ? zenodoFor(doi) : null;
   const zenodo = zen ? { ...zen, ...(await loadZenodo(zen)) } : null;
+  const pin = pinOf(myst.value);
 
+  const files = new Set((workflowsRes?.workflows ?? []).map(workflowFile));
+  const workflowUrl = (names) => `https://github.com/${repo}/actions/workflows/${names.find((f) => files.has(f)) ?? names[0]}`;
   const runs = runsRes?.workflow_runs ?? [];
-  const publishRuns = runs.filter((r) => workflowFile(r) === oak.WORKFLOW.publish);
+  const publishRuns = runs.filter((r) => oak.WORKFLOW.deposit.includes(workflowFile(r)));
   const latestPublish = publishRuns[0] ?? null;
   const waiting = publishRuns.find((r) => r.status === 'waiting') ?? null;
   let reviewers = [];
@@ -296,17 +311,25 @@ export async function loadPaper(p, j) {
   }
 
   const gated = gatedMatcher(codeowners);
-  const prs = await pool(pulls, 4, (pr) => loadPr(pr, { repo, runs, gated, zen }));
+  const prs = await pool(pulls, 4, (pr) => loadPr(pr, { repo, runs, gated, zen, pin }));
   const latest = tags.length ? latestTag(tags) : null;
   const tagOnMain = tags.find((t) => t.sha === mainSha) ?? null;
   const versionOnZenodo = (tag) => !!zenodo?.versions?.some((v) => v === tag || `v${v}` === tag);
   const failedIssues = (issues ?? []).filter((i) => !i.pull_request).map((i) => ({ number: i.number, title: i.title, url: i.html_url }));
   const doiPr = prs.find((x) => x.kind === 'doi') ?? null;
+  const versions = [...tags.map((t) => t.name), ...(zenodo?.versions ?? []).map((v) => `v${v}`)].filter((t) => oak.PAPER_VERSION_TAG.test(t)).map((name) => ({ name }));
+  const next = versions.length ? nextPatch(latestTag(versions).name) : 'v1.0.0';
+  // oak release reads myst.yml at the repo root.
+  const release = p.path === '.' || p.path === './' ? (tag) => ({ note: 'From the terminal:', cmd: `oak release --repo ${repo} ${tag}` }) : () => null;
+  // oak release deposits an existing tag with the oak its myst.yml pins.
+  const tagPin = async (run) => pinOf(yaml(await raw(repo, run.head_sha, joinPath(p.path, 'myst.yml'))).value);
 
   const s = {
     id,
     doi,
     sandbox: !!doi && doi.startsWith(oak.SANDBOX_DOI_PREFIX),
+    pin,
+    oldPin: isOldPin(pin),
     branch,
     pages: meta ? !!meta.has_pages : null,
     latestTag: latest?.name ?? null,
@@ -314,44 +337,73 @@ export async function loadPaper(p, j) {
     prs,
     failedIssues,
     links: {
-      prepare: `https://github.com/${repo}/actions/workflows/${oak.WORKFLOW.prepare}`,
+      reserveDoi: workflowUrl(oak.WORKFLOW.reserveDoi),
+      deposit: workflowUrl(oak.WORKFLOW.deposit),
       myst: `https://github.com/${repo}/blob/${branch}/${joinPath(p.path, 'myst.yml')}`,
     },
   };
 
-  // First match wins (plan section 6).
+  // First match wins.
   if (tags.length && !doi) {
     s.state = { key: 'unlinked', text: `Tagged ${latest.name} but myst.yml has no DOI`, href: s.links.myst, bad: true };
   } else if (id && j.sentinels.includes(id)) {
     s.state = { key: 'setup', text: s.pages === false ? 'Setup: id not set; Pages not deployed' : 'Setup: id not set', href: s.links.myst };
   } else if (failedIssues.length || latestPublish?.conclusion === 'failure') {
     const issue = failedIssues[0];
+    const tag = latestPublish?.head_branch;
+    const commands = [latestPublish?.conclusion === 'failure' && !isOldPin(await tagPin(latestPublish)) && release(tag)];
     s.state = issue
-      ? { key: 'failed', text: `Deposit failed: ${issue.title}`, href: issue.url, bad: true, run: latestPublish?.conclusion === 'failure' ? latestPublish.html_url : null }
-      : { key: 'failed', text: `Deposit failed for ${latestPublish.head_branch}`, href: latestPublish.html_url, bad: true };
+      ? { key: 'failed', text: `Deposit failed: ${issue.title}`, href: issue.url, bad: true, run: latestPublish?.conclusion === 'failure' ? latestPublish.html_url : null, commands }
+      : { key: 'failed', text: `Deposit failed for ${tag}`, href: latestPublish.html_url, bad: true, commands };
   } else if (waiting) {
-    s.state = { key: 'approve', text: `Publish run ${waiting.head_branch} waiting for approval${reviewers.length ? ` by ${reviewers.join(', ')}` : ''}`, href: waiting.html_url };
+    s.state = { key: 'approve', text: `Deposit version run ${waiting.head_branch} waiting for approval${reviewers.length ? ` by ${reviewers.join(', ')}` : ''}`, href: waiting.html_url };
   } else if (latestPublish && latestPublish.status !== 'completed') {
-    s.state = { key: 'running', text: `Publish run ${latestPublish.head_branch} running`, href: latestPublish.html_url };
+    s.state = { key: 'running', text: `Deposit version run ${latestPublish.head_branch} running`, href: latestPublish.html_url };
   } else if (latestPublish?.conclusion === 'success' && zenodo && !zenodo.error && !versionOnZenodo(latestPublish.head_branch)) {
-    const comments = (await gh(`/repos/${repo}/commits/${latestPublish.head_sha}/comments?per_page=100`)) ?? [];
-    const draft = comments.map((c) => /Zenodo draft populated: (\S+)/.exec(c.body ?? '')?.[1]).filter(Boolean).pop();
-    s.state = { key: 'draft', text: `Zenodo draft for ${latestPublish.head_branch} waiting for Publish`, href: draft ?? `${zenodo.host}/me/uploads` };
+    const tag = latestPublish.head_branch;
+    const [ghRelease, comments] = await Promise.all([
+      gh(`/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`),
+      gh(`/repos/${repo}/commits/${latestPublish.head_sha}/comments?per_page=100`),
+    ]);
+    const draft = (comments ?? []).map((c) => oak.DRAFT_COMMENT.exec(c.body ?? '')?.[1]).filter(Boolean).pop();
+    const deposited = !!draft || !!ghRelease?.assets?.some((a) => a.name === oak.DEPOSITED_ASSET);
+    if (deposited) {
+      s.state = { key: 'draft', text: `Zenodo draft for ${tag} waiting for Publish`, href: draft ?? `${zenodo.host}/me/uploads`, commands: [{ note: 'Its state, in a clone with the Zenodo token:', cmd: 'oak release status' }] };
+    } else {
+      const pinned = await tagPin(latestPublish);
+      s.state = isOldPin(pinned)
+        ? { key: 'terminal', text: `${tag} built, not deposited; it pins oak ${pinned}, older than the ${oak.DEPOSIT_MIN_VERSION} oak release needs, so release a new version once oak is upgraded`, href: latestPublish.html_url, bad: true, commands: [release(next)] }
+        : { key: 'terminal', text: `${tag} built; the deposit waits for oak release in the terminal`, href: latestPublish.html_url, commands: [release(tag)] };
+    }
   } else if (doiPr) {
     const hint = doiPr.noJournalChecks ? '; no checks ran: close and reopen it' : '';
-    s.state = { key: 'doipr', text: `DOI PR #${doiPr.number} open: merge it${hint}`, href: doiPr.url };
+    s.state = { key: 'doipr', text: `DOI PR #${doiPr.number} open: merge it${hint}`, href: doiPr.url, commands: [release(next) && { ...release(next), note: 'Or merge, tag and deposit from the terminal:' }] };
   } else if (doi && !tagOnMain) {
     const since = latest ? (versionOnZenodo(latest.name) ? `; ${latest.name} is published, main has changed since` : `; latest tag ${latest.name}`) : '';
-    s.state = { key: 'tag', text: `Ready to tag${since}`, href: `https://github.com/${repo}/tags`, command: 'git tag vX.Y.Z && git push origin vX.Y.Z' };
+    s.state = {
+      key: 'tag',
+      text: `Ready to tag${since}`,
+      href: `https://github.com/${repo}/tags`,
+      // A published version needs New version clicked on Zenodo before the next one.
+      newVersion: zenodo?.versions?.length ? zenodo.recordUrl : null,
+      commands: [release(next), { note: 'With the workflows:', cmd: `git tag ${next} && git push origin ${next}` }],
+    };
   } else if (!doi) {
-    s.state = { key: 'nodoi', text: 'No DOI yet: run prepare once the paper is accepted', href: s.links.prepare };
+    s.state = {
+      key: 'nodoi',
+      text: 'No DOI yet: reserve it once the paper is accepted',
+      href: s.links.reserveDoi,
+      commands: [release(next), { note: 'Or only reserve the DOI, in a clone:', cmd: 'oak release reserve-doi' }],
+    };
   } else if (tagOnMain && versionOnZenodo(tagOnMain.name)) {
     s.state = { key: 'published', text: `Published ${tagOnMain.name}`, href: zenodo.recordUrl, ok: true };
   } else if (zenodo?.error) {
     s.state = { key: 'unknown', text: `Tagged ${tagOnMain.name}; ${zenodo.error}`, href: zenodo.recordUrl };
   } else {
-    s.state = { key: 'nodeposit', text: `Tagged ${tagOnMain.name}; no Publish run found`, href: `https://github.com/${repo}/actions/workflows/${oak.WORKFLOW.publish}` };
+    s.state = { key: 'nodeposit', text: `Tagged ${tagOnMain.name}; no Deposit version run found`, href: s.links.deposit };
   }
+  s.state.commands = (s.state.commands ?? []).filter(Boolean);
+  if (s.oldPin && s.state.commands.some((c) => c.cmd.startsWith('oak release'))) s.state.commands.unshift({ note: `Pins oak ${pin}, older than ${oak.DEPOSIT_MIN_VERSION}; upgrade first:`, cmd: `oak upgrade --repo ${repo}` });
   s.publishedOnZenodo = !!zenodo?.versions?.length;
   return { ...base, ...s };
 }
@@ -374,7 +426,14 @@ export function waitingOnEditors(j, papers) {
   for (const p of papers) {
     const name = p.repo.split('/')[1];
     if (p.error) continue;
-    if (['unlinked', 'failed', 'approve', 'draft', 'doipr'].includes(p.state.key)) add(name, p.state.text, p.state.href, { run: p.state.run });
+    if (['unlinked', 'failed', 'approve', 'draft', 'terminal', 'doipr'].includes(p.state.key)) {
+      const cmd = p.state.commands.find((c) => c.cmd.startsWith('oak release'))?.cmd;
+      add(name, p.state.text, p.state.href, { run: p.state.run, cmd });
+    }
+    if (p.oldPin) {
+      const upgrade = p.prs.find((pr) => pr.kind === 'upgrade');
+      add(name, `Pins oak ${p.pin}, older than the ${oak.DEPOSIT_MIN_VERSION} oak release needs: upgrade it`, upgrade?.url ?? p.links.myst, { cmd: `oak upgrade --repo ${p.repo}` });
+    }
     for (const pr of p.prs) {
       if (pr.draft) continue;
       if (pr.heldRun) add(name, `PR #${pr.number}: runs waiting for approval`, pr.heldRun);

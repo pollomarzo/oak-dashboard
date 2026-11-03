@@ -90,7 +90,7 @@ function renderAccount() {
 
 function stateBadge(p) {
   if (p.error) return h('span', { class: 'badge bad' }, 'error');
-  const cls = p.state.bad ? 'bad' : p.state.ok ? 'ok' : ['approve', 'draft', 'doipr'].includes(p.state.key) ? 'warn' : '';
+  const cls = p.state.bad ? 'bad' : p.state.ok ? 'ok' : ['approve', 'draft', 'terminal', 'doipr'].includes(p.state.key) ? 'warn' : '';
   return h('span', { class: `badge ${cls}` }, p.state.key === 'published' ? 'published' : labelFor(p.state.key));
 }
 function labelFor(key) {
@@ -101,6 +101,7 @@ function labelFor(key) {
     approve: 'approval',
     running: 'depositing',
     draft: 'Zenodo draft',
+    terminal: 'deposit in terminal',
     doipr: 'DOI PR',
     tag: 'ready to tag',
     nodoi: 'no DOI yet',
@@ -135,13 +136,22 @@ function paperRow(p) {
   if (p.error) {
     body.push(h('p', { class: 'state bad-text' }, p.error));
   } else {
-    body.push(h('p', { class: 'state' }, p.state.href ? link(p.state.href, p.state.text) : p.state.text, p.state.run ? [' ', link(p.state.run, 'failed run')] : null));
-    if (p.state.command) body.push(h('code', { class: 'cmd' }, p.state.command));
+    body.push(
+      h(
+        'p',
+        { class: 'state' },
+        p.state.href ? link(p.state.href, p.state.text) : p.state.text,
+        p.state.run ? [' ', link(p.state.run, 'failed run')] : null,
+        p.state.newVersion ? [' ', link(p.state.newVersion, 'click New version on Zenodo first')] : null,
+      ),
+    );
+    for (const c of p.state.commands ?? []) body.push(h('p', { class: 'muted small' }, c.note), h('code', { class: 'cmd' }, c.cmd));
     const facts = [];
     facts.push(p.doi ? h('span', {}, 'DOI ', p.publishedOnZenodo ? link(p.zenodo.recordUrl, p.doi) : p.doi) : h('span', {}, 'no DOI'));
-    if (p.sandbox) facts.push(h('span', { class: 'tag warn-tag', title: 'Zenodo sandbox DOI; run prepare with sandbox off for a real one' }, 'sandbox'));
+    if (p.sandbox) facts.push(h('span', { class: 'tag warn-tag', title: 'Zenodo sandbox DOI; run Reserve DOI with the sandbox off, or oak release reserve-doi, for a real one' }, 'sandbox'));
     if (p.latestTag) facts.push(h('span', {}, `latest tag ${p.latestTag}`));
-    facts.push(link(p.links.prepare, 'prepare'));
+    if (p.pin) facts.push(p.oldPin ? h('span', { class: 'tag warn-tag', title: 'Too old for oak release; run oak upgrade' }, `oak ${p.pin}`) : h('span', {}, `oak ${p.pin}`));
+    facts.push(link(p.links.reserveDoi, 'Reserve DOI'));
     body.push(h('p', { class: 'facts muted' }, facts.flatMap((f, i) => (i ? [' · ', f] : [f]))));
     if (p.prs.length) body.push(h('ul', { class: 'prs' }, p.prs.map(prLine)));
   }
@@ -181,7 +191,9 @@ function render(model, { cached = false } = {}) {
         ? h(
             'ul',
             { class: 'todo' },
-            waiting.map((w) => h('li', {}, h('span', { class: 'where' }, w.where), ' ', link(w.href, w.text), w.pr ? [' ', link(w.pr, 'PR')] : null, w.run ? [' ', link(w.run, 'run')] : null)),
+            waiting.map((w) =>
+              h('li', {}, h('span', { class: 'where' }, w.where), ' ', link(w.href, w.text), w.pr ? [' ', link(w.pr, 'PR')] : null, w.run ? [' ', link(w.run, 'run')] : null, w.cmd ? h('code', { class: 'cmd' }, w.cmd) : null),
+            ),
           )
         : h('p', { class: 'muted' }, 'Nothing right now.'),
     ),
@@ -260,7 +272,7 @@ function renderPicker() {
       'section',
       { class: 'picker' },
       h('h1', {}, 'oak editor dashboard'),
-      h('p', {}, 'What waits on a journal\'s editors, across the journal repo and every paper repo. It only reads; each item links to the GitHub or Zenodo page where you act.'),
+      h('p', {}, 'What waits on a journal\'s editors, across the journal repo and every paper repo. It only reads; each item links to the GitHub or Zenodo page where you act, and prints the oak command when the terminal can do it.'),
       h(
         'form',
         { method: 'get', action: '/' },
