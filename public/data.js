@@ -430,8 +430,13 @@ export async function loadPaper(p, j) {
 }
 
 /** Every paper, a few at a time: GitHub refuses too many requests at once (secondary limit). */
-export function loadPapers(j, onError) {
-  return pool(j.papers, 6, (p) => loadPaper(p, j).catch(onError ? (e) => onError(p, e) : (e) => Promise.reject(e)));
+export function loadPapers(j, onError, onProgress) {
+  let done = 0;
+  return pool(j.papers, 6, async (p) => {
+    const out = await loadPaper(p, j).catch(onError ? (e) => onError(p, e) : (e) => Promise.reject(e));
+    onProgress?.(++done, j.papers.length);
+    return out;
+  });
 }
 
 export const CHECKS_TEXT = {

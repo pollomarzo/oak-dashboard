@@ -91,6 +91,8 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 main { padding-top: 16px; padding-bottom: 8px; }
 #status:empty { display: none; }
 #status { padding-top: 12px; }
+.loading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.loading progress { width: 160px; max-width: 100%; accent-color: var(--accent); }
 
 .journal .facts { margin-top: 0.4rem; }
 

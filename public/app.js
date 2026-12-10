@@ -235,13 +235,20 @@ async function refresh() {
   if (busy) return;
   busy = true;
   $('refresh').disabled = true;
-  $('status').replaceChildren(h('p', { class: 'muted' }, 'Loading...'));
+  const progress = (text, value, max) => $('status').replaceChildren(h('p', { class: 'muted loading', role: 'status' }, text, max ? h('progress', { value, max }) : null));
+  progress('Loading the journal...');
   try {
     const j = await loadJournal(journal);
-    const papers = await loadPapers(j, (p, e) => {
-      if (e instanceof FetchError && e.status === 401) throw e;
-      return { ...p, url: `https://github.com/${p.repo}`, error: e.message };
-    });
+    const count = (n) => progress(`Loading papers: ${n} of ${j.papers.length}`, n, j.papers.length);
+    count(0);
+    const papers = await loadPapers(
+      j,
+      (p, e) => {
+        if (e instanceof FetchError && e.status === 401) throw e;
+        return { ...p, url: `https://github.com/${p.repo}`, error: e.message };
+      },
+      count,
+    );
     const { meta, ...jj } = j;
     const model = { j: jj, papers, waiting: waitingOnEditors(j, papers), at: Date.now() };
     store.set(SNAPSHOT_KEY, JSON.stringify({ journal, model }));
