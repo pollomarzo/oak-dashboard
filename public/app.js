@@ -45,6 +45,7 @@ const journal = params.get('journal');
 let config = { clientId: null, defaultJournal: null };
 let viewer = null;
 let busy = false;
+let paperCount = 0;
 
 /* Login */
 
@@ -85,6 +86,22 @@ function renderAccount() {
   } else {
     box.append(h('span', { class: 'muted', title: 'This deployment has no GitHub OAuth App set. See the README.' }, 'Login not configured'));
   }
+  renderHint();
+}
+
+function renderHint() {
+  const box = $('hint');
+  if (viewer || !config.clientId || !JOURNAL_RE.test(journal ?? '')) return box.replaceChildren();
+  const many = paperCount > 10;
+  box.replaceChildren(
+    h(
+      'p',
+      { class: `hint${many ? ' hint-strong' : ''}` },
+      `Not logged in: GitHub allows 60 calls an hour, enough for about ten papers${many ? `; this journal has ${paperCount}` : ''}. `,
+      h('button', { type: 'button', class: 'link-button', onclick: login }, 'Log in'),
+      ' to raise it to 5000.',
+    ),
+  );
 }
 
 /* Rendering */
@@ -274,6 +291,8 @@ function papersSection(j, papers, waiting) {
 function render(model, { cached = false } = {}) {
   const { j, papers, waiting, at } = model;
   document.title = `${j.name} | oak dashboard`;
+  paperCount = papers.length;
+  renderHint();
   const main = $('main');
   main.replaceChildren();
 

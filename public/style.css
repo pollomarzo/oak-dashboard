@@ -89,7 +89,11 @@ button:disabled { opacity: 0.5; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 
 main { padding-top: 16px; padding-bottom: 8px; }
-#status:empty { display: none; }
+#status:empty, #hint:empty { display: none; }
+#hint { padding-top: 12px; }
+.hint { font-size: 0.9rem; color: var(--muted); }
+.hint-strong { color: var(--warn); background: var(--warn-bg); padding: 6px 10px; border-radius: 6px; }
+button.link-button { border: 0; padding: 0; background: none; color: var(--link); text-decoration: underline; font-size: inherit; }
 #status { padding-top: 12px; }
 .loading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .loading progress { width: 160px; max-width: 100%; accent-color: var(--accent); }
@@ -182,3 +186,4 @@ footer { padding-top: 16px; padding-bottom: 24px; border-top: 1px solid var(--li
 .notice a {
   color: inherit;
 }
+.pr-meta .badge, .paper-badges .badge { white-space: normal; }
