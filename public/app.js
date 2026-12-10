@@ -1,4 +1,4 @@
-import { JOURNAL_RE, CHECKS_TEXT, FetchError, loadJournal, loadPapers, rate, setToken, waitingOnEditors } from './data.js';
+import { JOURNAL_RE, CHECKS_TEXT, FetchError, ghStats, loadJournal, loadPapers, rate, setToken, waitingOnEditors } from './data.js';
 
 const TOKEN_KEY = 'oak.token';
 const OAUTH_KEY = 'oak.oauth';
@@ -322,11 +322,24 @@ function render(model, { cached = false } = {}) {
   renderRate();
 }
 
+let lastUsed = null;
+
 function renderRate() {
-  const el = $('rate');
-  if (rate.remaining == null) return el.replaceChildren();
-  const reset = rate.reset ? `, resets ${hhmm(new Date(rate.reset * 1000))}` : '';
-  el.textContent = `GitHub API: ${rate.remaining} of ${rate.limit} calls left${reset}.${viewer ? '' : ' Logging in raises the limit.'}`;
+  const el = $('limits');
+  if (!JOURNAL_RE.test(journal ?? '')) return el.replaceChildren();
+  const parts = [];
+  if (rate.remaining != null) {
+    const reset = rate.reset ? ` (resets ${hhmm(new Date(rate.reset * 1000))})` : '';
+    parts.push(h('strong', {}, `GitHub calls left: ${rate.remaining} of ${rate.limit}${reset}.`));
+    if (lastUsed != null) parts.push(` Last refresh used ${lastUsed}.`);
+    parts.push(' ');
+  }
+  parts.push(
+    viewer
+      ? 'Every refresh, by hand or the automatic one every 3 minutes, uses GitHub API calls; answers that have not changed cost nothing.'
+      : 'Every refresh, by hand or the automatic one every 15 minutes, uses GitHub API calls.',
+  );
+  el.replaceChildren(h('p', { class: 'wrap' }, parts));
 }
 
 function showError(text) {
@@ -339,6 +352,7 @@ async function refresh() {
   $('refresh').disabled = true;
   const progress = (text, value, max) => $('status').replaceChildren(h('p', { class: 'muted loading', role: 'status' }, text, max ? h('progress', { value, max }) : null));
   progress('Loading the journal...');
+  const before = { ...ghStats };
   try {
     const j = await loadJournal(journal);
     const count = (n) => progress(`Loading papers: ${n} of ${j.papers.length}`, n, j.papers.length);
@@ -361,6 +375,9 @@ async function refresh() {
     showError(e.message);
     renderRate();
   } finally {
+    // Logged in, a 304 answer is free.
+    lastUsed = ghStats.calls - before.calls - (viewer ? ghStats.notModified - before.notModified : 0);
+    renderRate();
     busy = false;
     $('refresh').disabled = false;
   }
@@ -417,6 +434,7 @@ async function main() {
     } catch {}
   }
   renderAccount();
+  renderRate();
 
   if (!journal && config.defaultJournal) {
     location.replace(`/?journal=${config.defaultJournal}`);

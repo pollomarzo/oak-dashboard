@@ -187,3 +187,17 @@ footer { padding-top: 16px; padding-bottom: 24px; border-top: 1px solid var(--li
   color: inherit;
 }
 .pr-meta .badge, .paper-badges .badge { white-space: normal; }
+
+.limits p {
+  margin: 0 auto;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.limits:not(:empty) {
+  border-bottom: 1px solid var(--line);
+}
+.limits strong {
+  color: var(--text);
+}
