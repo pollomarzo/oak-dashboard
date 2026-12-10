@@ -177,6 +177,9 @@ export async function loadJournal(journal) {
     if (!already) papers.set(`${lc(r.full_name)}:.`, { repo: r.full_name, path: '.', registered: false, entry: null });
   });
 
+  // An archived repo is an inactive paper.
+  for (const [key, p] of papers) if (meta.get(lc(p.repo))?.archived) papers.delete(key);
+
   const run = siteRuns?.workflow_runs?.[0] ?? null;
   return {
     journal,
