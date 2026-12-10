@@ -2,15 +2,15 @@
 
 One page that shows what waits on a journal's editors across an [oak](https://github.com/Open-Scholar-Nexus/oaktree-sapling) journal repo and its paper repos: runs to approve, PRs to review or merge, DOIs to reserve, versions to release, deposits waiting for the terminal, Zenodo drafts to publish, failed deposits, papers pinning an oak too old for `oak release`, registry gaps. It only reads. Each item links to the GitHub or Zenodo page where the editor acts and, where `oak` can do it from the terminal, prints the command, such as `oak release --repo owner/paper v1.2.0`.
 
-Hosted copy: https://oak-dashboard.pages.dev. Pick a journal with `?journal=owner/repo`, for example https://oak-dashboard.pages.dev/?journal=pollomarzo/oak-demo-journal.
+Hosted copy: https://oak-dashboard.pages.dev. Pick a journal with `?journal=owner/repo`, for example https://oak-dashboard.pages.dev/?journal=impact-scholars/impact-scholars.github.io. It follows oak v1.
 
 ## How it works
 
 - A static page (`public/`, plain JS modules, no build step) calls `api.github.com`, `raw.githubusercontent.com` and Zenodo's public API from the browser.
-- Papers are the union of the journal's `registry/papers.yml` and the repos of the journal's owner whose `.github/actions/engine/pins.yml` has `instance_repo: <journal>`.
-- It works without login, on GitHub's anonymous limit of 60 API calls per hour (about 2 calls for the journal plus 5 per paper and 2 per open PR). Logging in raises the limit to 5000.
+- Papers are the union of the journal's `registry/papers.yml` and the repos of the journal's owner whose `.github/actions/engine/pins.yml` has `journal_repo: <journal>`. A registry `location` of `./folder` is a paper inside the journal repo.
+- It works without login, on GitHub's anonymous limit of 60 API calls per hour (about 2 calls for the journal plus 5 per paper and 2 or 3 per open PR), which covers a journal of up to about ten papers. Logging in raises the limit to 5000. Papers load six at a time, since GitHub refuses too many requests at once.
 - Login is GitHub's OAuth web flow with PKCE and no scopes, so the token can read public data only. The token is kept in `sessionStorage` and is gone when the tab closes. `functions/api/token.js` is the only server code: it swaps the OAuth code for a token with the client secret.
-- Names copied from the engine (labels, branches, workflow files, the deposit file, the oldest oak `oak release` accepts) live in `public/oak.js`. Workflow files match under their current names and the ones older oak used.
+- Names copied from the engine (labels, branches, workflow files, the deposit file, the oldest oak `oak release` accepts, the registry `location` rule) live in `public/oak.js`. Workflow files match under their current names and the ones older oak used.
 
 `node test/live.mjs owner/journal` prints what the page would show, as JSON. Set `GITHUB_TOKEN` to avoid the anonymous limit.
 
@@ -53,7 +53,7 @@ The client ID is public; it is stored with `secret put` only because wrangler ha
 
 ## What it shows
 
-Per paper, one state (first match wins): tagged but no DOI in `myst.yml`; setup (placeholder `project.id`); deposit failed; Deposit version run waiting for approval; deposit running; built, deposit waiting for `oak release` in the terminal (the tag's GitHub release has no `publication-provenance.json`); Zenodo draft waiting for Publish; DOI PR open; ready to tag; no DOI yet; published. With the state, the `oak` commands that move it on: `oak release --repo owner/paper vX.Y.Z` with the next version or the tag, `oak release reserve-doi` or `oak release status` in a clone, and `oak upgrade --repo owner/paper` first when `myst.yml` pins an oak older than the one `oak release` needs. Under each paper, its open PRs with checks, code-owner review on gated paths, held runs from first-time contributors, the "click New version on Zenodo" reminder, and engine upgrade PRs. For the journal: the latest site build, and published papers missing from the registry or missing a DOI there.
+Per paper, one state (first match wins): tagged but no DOI in `myst.yml`; setup (placeholder `project.id`); deposit failed; Deposit version run waiting for approval; deposit running; built, deposit waiting for `oak release` in the terminal (the tag's GitHub release has no `publication-provenance.json`); Zenodo draft waiting for Publish; DOI PR open; ready to tag; no DOI yet; published. With the state, the `oak` commands that move it on: `oak release --repo owner/paper vX.Y.Z` with the next version or the tag, `oak release reserve-doi` in a clone, `oak release status --repo owner/paper`, and `oak upgrade --repo owner/paper` first when `pins.yml` pins an oak older than the one `oak release` needs. Under each paper, its open PRs with checks (waiting to run, running, failing, passing, or waiting for a first-time contributor's runs to be approved), code-owner review on gated paths, and engine upgrade PRs. For the journal: the latest site build, and published papers missing from the registry.
 
 Not shown: environment secrets (needs a token that can write), Zenodo drafts (only the Zenodo token can read them), anything in private repos.
 

@@ -131,3 +131,15 @@ ul.prs li { font-size: 0.9rem; padding: 2px 0; }
   border: 1px solid var(--line); background: var(--surface); color: var(--text);
 }
 footer { padding-top: 16px; padding-bottom: 24px; border-top: 1px solid var(--line); margin-top: 24px; }
+
+.notice {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 0.55rem 0.8rem;
+  background: var(--bad-bg);
+  border-bottom: 2px solid var(--bad);
+  color: var(--bad);
+}
+.notice a {
+  color: inherit;
+}

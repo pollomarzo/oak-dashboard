@@ -1,4 +1,4 @@
-import { JOURNAL_RE, CHECKS_TEXT, FetchError, loadJournal, loadPaper, rate, setToken, waitingOnEditors } from './data.js';
+import { JOURNAL_RE, CHECKS_TEXT, FetchError, loadJournal, loadPapers, rate, setToken, waitingOnEditors } from './data.js';
 
 const TOKEN_KEY = 'oak.token';
 const OAUTH_KEY = 'oak.oauth';
@@ -120,7 +120,6 @@ function prLine(pr) {
   if (pr.noJournalChecks) notes.push('no checks ran: close and reopen it');
   const extra = [];
   if (pr.heldRun) extra.push(' ', link(pr.heldRun, 'approve runs'));
-  if (pr.newVersion !== undefined) extra.push(' ', link(pr.newVersion ?? pr.url, 'New version on Zenodo first'));
   return h('li', {}, link(pr.url, `#${pr.number}`), ` ${pr.title} `, h('span', { class: 'muted' }, `by ${pr.author}; ${notes.join('; ')}`), extra);
 }
 
@@ -233,7 +232,10 @@ async function refresh() {
   $('status').replaceChildren(h('p', { class: 'muted' }, 'Loading...'));
   try {
     const j = await loadJournal(journal);
-    const papers = await Promise.all(j.papers.map((p) => loadPaper(p, j).catch((e) => ({ ...p, url: `https://github.com/${p.repo}`, error: e.message }))));
+    const papers = await loadPapers(j, (p, e) => {
+      if (e instanceof FetchError && e.status === 401) throw e;
+      return { ...p, url: `https://github.com/${p.repo}`, error: e.message };
+    });
     const { meta, ...jj } = j;
     const model = { j: jj, papers, waiting: waitingOnEditors(j, papers), at: Date.now() };
     store.set(SNAPSHOT_KEY, JSON.stringify({ journal, model }));
@@ -266,7 +268,7 @@ function autoRefresh() {
 
 function renderPicker() {
   $('controls').hidden = true;
-  const examples = ['pollomarzo/oak-demo-journal', 'pollomarzo/oak-demo2-journal'];
+  const examples = ['impact-scholars/impact-scholars.github.io'];
   $('main').replaceChildren(
     h(
       'section',

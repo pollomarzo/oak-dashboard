@@ -1,13 +1,11 @@
 // Names copied from the oak engine (Open-Scholar-Nexus/oaktree-sapling). Keep in step with:
-// LABEL_ZENODO_FAILED in src/preview.ts, DOI_BRANCH, PAPER_VERSION_TAG, ENGINE_VERSION and
-// ENGINE_ID_SENTINEL in src/schema.ts, UPGRADE_BRANCH_PREFIX in src/upgrade.ts,
-// DEPOSIT_MIN_VERSION in src/pinned.ts, DEPOSITED_ASSET in src/release.ts,
-// releaseCommitComment in src/messages.ts, and templates/*/.github/workflows.
+// LABEL_ZENODO_FAILED in src/preview.ts, DOI_BRANCH, PAPER_VERSION_TAG, ENGINE_VERSION,
+// ENGINE_ID_SENTINEL, parseLocation and Pins in src/schema.ts, UPGRADE_BRANCH_PREFIX in
+// src/upgrade.ts, RELEASE_MIN_VERSION in src/pinned.ts, DEPOSITED_ASSET in src/release.ts,
+// releaseCommitComment in src/messages.ts, doiPrStatus in src/gh.ts, and
+// templates/*/.github/workflows.
 
 export const LABEL_ZENODO_FAILED = 'zenodo-publish-failed';
-export const LABEL_EDITOR_ACTION = 'editor-action-needed';
-// oak older than this adds LABEL_EDITOR_ACTION to PRs that need New version clicked on Zenodo.
-export const LABEL_EDITOR_ACTION_UNTIL = 'v0.4.0-dev.2';
 export const DOI_BRANCH = 'zenodo-doi';
 export const UPGRADE_BRANCH_PREFIX = 'oak/upgrade-';
 // `oak/upgrade` is the weekly bump of older oak.
@@ -18,10 +16,20 @@ export const PINS_PATH = '.github/actions/engine/pins.yml';
 export const REGISTRY_PATH = 'registry/papers.yml';
 export const JOURNAL_CONFIG_PATH = 'journal.yml';
 
+// A registry `location`: `owner/name` is a paper repo, `./x` or `../x` a folder in the journal repo.
+const GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
+export function parseLocation(value) {
+  if (typeof value !== 'string') return null;
+  if (/^\.\.?\//.test(value)) return { path: value };
+  if (GITHUB_REPO.test(value)) return { repo: value };
+  return null;
+}
+
 // Paper workflow files, current name first, then older oak's.
 export const WORKFLOW = {
   deposit: ['deposit-version.yml', 'publish.yml'],
   reserveDoi: ['reserve-doi.yml', 'prepare.yml'],
+  postChecks: 'post-checks.yml',
   site: 'site.yml',
 };
 
@@ -33,7 +41,7 @@ export const DRAFT_COMMENT = /Zenodo draft populated: (\S+)/;
 export const PAPER_VERSION_TAG = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
 export const ENGINE_VERSION = /^v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-dev\.([0-9]+))?$/;
 // The oldest oak `oak release` runs its steps with.
-export const DEPOSIT_MIN_VERSION = 'v0.4.0-dev.1';
+export const RELEASE_MIN_VERSION = 'v0.4.0-dev.6';
 
 // Used when a paper repo has no readable CODEOWNERS (templates/paper/CODEOWNERS).
 export const GATED_PATHS_DEFAULT = ['/.github/', '/CODEOWNERS', '/paper-environment.yml', '/node_modules/', '/.engine/'];
@@ -44,7 +52,8 @@ export const ZENODO_HOSTS = [
 ];
 export const SANDBOX_DOI_PREFIX = '10.5072/';
 
-// The status the protect-main ruleset requires (src/bootstrap.ts), posted by src/checks.ts.
+// The status the protect-main ruleset requires (src/bootstrap.ts): a check run and a commit status
+// from src/checks.ts, or only a commit status on a DOI PR.
 export const REQUIRED_CHECK = 'Journal checks';
 
 // As compareEngineVersions in src/schema.ts: negative when a is older, null when either is no version.

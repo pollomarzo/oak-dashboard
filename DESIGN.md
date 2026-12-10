@@ -9,19 +9,18 @@ Each row is something an oak journal's editors do, and how the page detects that
 | Action | Detected by | Links to | Command printed |
 |---|---|---|---|
 | Approve a first-time contributor's runs | `actions/runs?status=action_required` | the run (Approve) | |
-| Review and merge an author PR | open PRs: checks, review decision, files on gated paths (CODEOWNERS) | the PR | |
+| Review and merge an author PR | open PRs: check runs, the `Journal checks` commit status, unfinished workflow runs on the head (none started yet: "waiting to run"), review decision, files on gated paths (CODEOWNERS) | the PR | |
 | Reserve a DOI | no `project.doi` in `myst.yml` on `main`, no open `zenodo-doi` PR; shown as a state, since acceptance is the editor's call | `reserve-doi.yml` (Run workflow) | `oak release --repo {repo} {next}`, or `oak release reserve-doi` in a clone |
 | Merge the DOI PR | open PR from `zenodo-doi` | the PR | `oak release --repo {repo} {next}` |
 | Tag a version | DOI on `main`, no `v*` tag on the `main` commit; once a version is published, also "click New version on Zenodo first" | repo tags, and the Zenodo record | `oak release --repo {repo} {next}`, or `git tag` and `git push` |
 | Approve the deposit run | `zenodo-publish` has a required reviewer (repos bootstrapped before the engine dropped it): `actions/runs?status=waiting` | the run (Review deployments) | |
-| Deposit from the terminal | Deposit version run succeeded, no Zenodo version equal to the tag, and the tag's GitHub release holds no `publication-provenance.json` (`DEPOSITED_ASSET`) and the commit has no "Zenodo draft populated" comment: the Zenodo token is kept off GitHub | the run | `oak release --repo {repo} {tag}`; when the tag pins an oak older than `DEPOSIT_MIN_VERSION`, that tag cannot be deposited from the terminal, so `{next}` after an upgrade |
-| Click Publish on the Zenodo draft | as above, but the release holds the file or the commit has the comment | the draft | `oak release status` in a clone, which needs the Zenodo token |
-| Click New version on Zenodo before the next tag | PR labelled `editor-action-needed`, on papers pinning oak older than `v0.4.0-dev.2`, which added the label | the record and the PR | |
-| Handle a failed deposit | issue labelled `zenodo-publish-failed`, failed Deposit version run | the issue, the run | `oak release --repo {repo} {tag}` once the cause is fixed, unless the tag pins an oak older than `DEPOSIT_MIN_VERSION` |
-| Upgrade oak | `myst.yml` on `main` pins an oak older than `DEPOSIT_MIN_VERSION`, which `oak release` refuses | the upgrade PR if open, else `myst.yml` | `oak upgrade --repo {repo}` |
-| Add the paper to the registry | published paper missing from `registry/papers.yml`, or its entry has no DOI | the registry file | |
+| Deposit from the terminal | Deposit version run succeeded, no Zenodo version equal to the tag, and the tag's GitHub release holds no `publication-provenance.json` (`DEPOSITED_ASSET`) and the commit has no "Zenodo draft populated" comment: the Zenodo token is kept off GitHub | the run | `oak release --repo {repo} {tag}`; when the tag pins an oak older than `RELEASE_MIN_VERSION`, that tag cannot be deposited from the terminal, so `{next}` after an upgrade |
+| Click Publish on the Zenodo draft | as above, but the release holds the file or the commit has the comment | the draft | `oak release status --repo {repo}`, which needs the Zenodo token |
+| Handle a failed deposit | issue labelled `zenodo-publish-failed`, failed Deposit version run | the issue, the run | `oak release --repo {repo} {tag}` once the cause is fixed, unless the tag pins an oak older than `RELEASE_MIN_VERSION` |
+| Upgrade oak | `pins.yml` on `main` pins an oak older than `RELEASE_MIN_VERSION`, which `oak release` refuses | the upgrade PR if open, else `myst.yml` | `oak upgrade --repo {repo}` |
+| Add the paper to the registry | published paper missing from `registry/papers.yml` | the registry file | |
 | Merge an engine upgrade PR | open PR from `oak/upgrade-<tag>` (or `oak/upgrade`, the weekly bump of older oak) | the PR | |
-| Unblock a bot PR with no checks | a `GITHUB_TOKEN` PR (DOI, upgrade) with no Journal checks result | the PR, with "close and reopen" | |
+| Unblock a bot PR with no checks | a `GITHUB_TOKEN` PR (DOI, upgrade) with no Journal checks check run or commit status and no run in progress | the PR, with "close and reopen" | |
 | Move off the sandbox DOI | `project.doi` starts `10.5072/` | badge only | |
 | Fix the journal site build | latest `site.yml` run failed | the run | |
 | Finish a new paper's setup | `project.id` is the placeholder | `myst.yml` | |
@@ -33,7 +32,7 @@ Left out: environment secrets (reading them needs a token that can write), retir
 
 ## Which papers
 
-The union of the journal's `registry/papers.yml` and the repos under the journal's owner whose `pins.yml` names the journal as `instance_repo`. It needs no bootstrap change and works for organisations and personal accounts. A bootstrap-set topic would be faster but needs a backfill, and anyone can set a topic. Code search has its own low rate limit, indexes slowly and reads only the default branch. An unregistered paper under another owner is not found; an `extra_repos` list could cover that later.
+The union of the journal's `registry/papers.yml` and the repos under the journal's owner whose `pins.yml` names the journal as `journal_repo`. It needs no bootstrap change and works for organisations and personal accounts. A bootstrap-set topic would be faster but needs a backfill, and anyone can set a topic. Code search has its own low rate limit, indexes slowly and reads only the default branch. An unregistered paper under another owner is not found; an `extra_repos` list could cover that later.
 
 ## Login
 

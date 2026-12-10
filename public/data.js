@@ -93,12 +93,18 @@ function latestTag(tags) {
   })[0];
 }
 
-function pinOf(myst) {
-  const v = myst?.project?.options?.['oaktree-sapling']?.version;
-  return typeof v === 'string' && v ? v : null;
+const pinsValue = (text, key) => new RegExp(`^${key}:[ \\t]*["']?([^"'\\s#]+)`, 'm').exec(text ?? '')?.[1] ?? null;
+
+// The oak a commit pins: `engine_version` in the nearest pins.yml from the paper folder up.
+async function pinAt(repo, ref, path) {
+  const dirs = path === '.' || path === './' ? ['.'] : [path, '.'];
+  for (const dir of dirs) {
+    const text = await raw(repo, ref, joinPath(dir, oak.PINS_PATH));
+    if (text !== null) return pinsValue(text, 'engine_version');
+  }
+  return null;
 }
-const labelsNewVersion = (pin) => !pin || (oak.compareEngineVersions(pin, oak.LABEL_EDITOR_ACTION_UNTIL) ?? -1) < 0;
-const isOldPin = (pin) => !!pin && (oak.compareEngineVersions(pin, oak.DEPOSIT_MIN_VERSION) ?? -1) < 0;
+const isOldPin = (pin) => !!pin && (oak.compareEngineVersions(pin, oak.RELEASE_MIN_VERSION) ?? -1) < 0;
 
 export function zenodoFor(doi) {
   for (const [prefix, host] of oak.ZENODO_HOSTS) {
@@ -149,22 +155,23 @@ export async function loadJournal(journal) {
   const papers = new Map();
   for (const entry of entries) {
     if (!entry || typeof entry !== 'object') continue;
-    let repo = entry.location?.repo;
-    if (repo === '.') repo = journal;
-    if (typeof repo !== 'string' || !JOURNAL_RE.test(repo)) {
-      problems.push(`registry entry ${entry.id ?? '(no id)'} has no usable location.repo`);
+    const loc = oak.parseLocation(entry.location);
+    if (!loc) {
+      problems.push(`registry entry ${entry.id ?? '(no id)'} has no usable location`);
       continue;
     }
-    const path = typeof entry.location?.path === 'string' ? entry.location.path : '.';
-    papers.set(`${lc(repo)}:${path}`, { repo, path, registered: true, entry: { id: entry.id ?? null, doi: entry.doi ?? null } });
+    const repo = loc.repo ?? journal;
+    const path = loc.path ?? '.';
+    papers.set(`${lc(repo)}:${path}`, { repo, path, registered: true, entry: { id: entry.id ?? null } });
   }
 
   const candidates = repos.filter((r) => !r.fork && !r.archived);
   const pins = await pool(candidates, 8, (r) => raw(r.full_name, 'HEAD', oak.PINS_PATH).catch(() => null));
   candidates.forEach((r, i) => {
-    const m = /^instance_repo:\s*["']?([^"'\s#]+)/m.exec(pins[i] || '');
-    if (!m) return;
-    const points = lc(m[1]) === lc(journal) || (m[1] === '.' && lc(r.full_name) === lc(journal));
+    if (pins[i] == null) return;
+    // No journal_repo, or ".", means the repo is its own journal.
+    const named = pinsValue(pins[i], 'journal_repo') ?? '.';
+    const points = named === '.' ? lc(r.full_name) === lc(journal) : lc(named) === lc(journal);
     if (!points) return;
     const already = [...papers.values()].some((p) => lc(p.repo) === lc(r.full_name));
     if (!already) papers.set(`${lc(r.full_name)}:.`, { repo: r.full_name, path: '.', registered: false, entry: null });
@@ -206,28 +213,40 @@ function gatedMatcher(codeowners) {
   return (file) => regs.some((r) => r.test(file));
 }
 
-// The check runs GitHub shows on the PR; "Journal checks" is the one protect-main requires.
-function checksSummary(checkRuns, held) {
+const OPEN_RUN = ['queued', 'waiting', 'pending', 'requested', 'in_progress'];
+const isHeld = (run) => run.status === 'action_required' || run.conclusion === 'action_required';
+
+// The check runs and commit statuses GitHub shows on the PR, and the workflow runs on its head
+// that have not finished. "Journal checks" is the status protect-main requires. "queued": nothing
+// has started yet, usually while GitHub waits for a free runner.
+function checksSummary({ checkRuns, statuses, openRuns, held, posting }) {
   if (held) return 'held';
-  if (!checkRuns.length) return 'none';
-  if (checkRuns.some((r) => r.status !== 'completed')) return 'running';
+  const open = [...checkRuns.filter((r) => r.status !== 'completed'), ...openRuns];
+  if (open.length) return open.some((r) => r.status === 'in_progress') ? 'running' : 'queued';
+  if (!checkRuns.length && !statuses.length) return 'none';
   if (checkRuns.some((r) => !['success', 'skipped', 'neutral'].includes(r.conclusion))) return 'failing';
-  if (!checkRuns.some((r) => r.name === oak.REQUIRED_CHECK)) return 'incomplete';
+  if (statuses.some((s) => s.state === 'failure' || s.state === 'error')) return 'failing';
+  const required = checkRuns.some((r) => r.name === oak.REQUIRED_CHECK) || statuses.some((s) => s.context === oak.REQUIRED_CHECK && s.state === 'success');
+  if (!required) return posting ? 'running' : 'incomplete';
   return 'passing';
 }
 
 async function loadPr(pr, ctx) {
-  const { repo, runs, gated, zen, pin } = ctx;
+  const { repo, runs, gated } = ctx;
   const sha = pr.head.sha;
-  const held = runs.find((r) => r.head_sha === sha && r.status === 'action_required') ?? null;
+  const held = runs.find((r) => r.head_sha === sha && isHeld(r)) ?? null;
   const [checkRes, files] = await Promise.all([
     gh(`/repos/${repo}/commits/${sha}/check-runs?per_page=100`),
     gh(`/repos/${repo}/pulls/${pr.number}/files?per_page=100`),
   ]);
   const checkRuns = checkRes?.check_runs ?? [];
+  // The DOI PR has only a commit status.
+  const statuses = checkRuns.some((r) => r.name === oak.REQUIRED_CHECK) ? [] : ((await gh(`/repos/${repo}/commits/${sha}/status`))?.statuses ?? []);
+  const openRuns = runs.filter((r) => r.head_sha === sha && OPEN_RUN.includes(r.status));
+  // Post checks runs after Check paper, on the default branch's commit.
+  const posting = runs.some((r) => workflowFile(r) === oak.WORKFLOW.postChecks && OPEN_RUN.includes(r.status));
   const bot = pr.user?.type === 'Bot';
   const sameRepo = lc(pr.head.repo?.full_name ?? '') === lc(repo);
-  const labels = (pr.labels ?? []).map((l) => l.name);
   const out = {
     number: pr.number,
     title: pr.title,
@@ -235,10 +254,9 @@ async function loadPr(pr, ctx) {
     author: pr.user?.login ?? 'unknown',
     draft: !!pr.draft,
     kind: sameRepo && pr.head.ref === oak.DOI_BRANCH ? 'doi' : sameRepo && oak.isUpgradeBranch(pr.head.ref) ? 'upgrade' : 'author',
-    checks: checksSummary(checkRuns, held),
+    checks: checksSummary({ checkRuns, statuses, openRuns, held, posting }),
     heldRun: held?.html_url ?? null,
-    noJournalChecks: bot && !held && !checkRuns.some((r) => r.name === oak.REQUIRED_CHECK),
-    newVersion: labels.includes(oak.LABEL_EDITOR_ACTION) && labelsNewVersion(pin) ? zen?.recordUrl ?? null : undefined,
+    noJournalChecks: bot && !held && !openRuns.length && !checkRuns.some((r) => r.name === oak.REQUIRED_CHECK) && !statuses.some((s) => s.context === oak.REQUIRED_CHECK),
     gated: (files ?? []).map((f) => f.filename).filter(gated),
     approved: false,
   };
@@ -296,7 +314,7 @@ export async function loadPaper(p, j) {
   const doi = typeof project.doi === 'string' && project.doi.trim() ? project.doi.trim() : null;
   const zen = doi ? zenodoFor(doi) : null;
   const zenodo = zen ? { ...zen, ...(await loadZenodo(zen)) } : null;
-  const pin = pinOf(myst.value);
+  const pin = await pinAt(repo, mainSha, p.path);
 
   const files = new Set((workflowsRes?.workflows ?? []).map(workflowFile));
   const workflowUrl = (names) => `https://github.com/${repo}/actions/workflows/${names.find((f) => files.has(f)) ?? names[0]}`;
@@ -311,7 +329,7 @@ export async function loadPaper(p, j) {
   }
 
   const gated = gatedMatcher(codeowners);
-  const prs = await pool(pulls, 4, (pr) => loadPr(pr, { repo, runs, gated, zen, pin }));
+  const prs = await pool(pulls, 4, (pr) => loadPr(pr, { repo, runs, gated }));
   const latest = tags.length ? latestTag(tags) : null;
   const tagOnMain = tags.find((t) => t.sha === mainSha) ?? null;
   const versionOnZenodo = (tag) => !!zenodo?.versions?.some((v) => v === tag || `v${v}` === tag);
@@ -322,7 +340,7 @@ export async function loadPaper(p, j) {
   // oak release reads myst.yml at the repo root.
   const release = p.path === '.' || p.path === './' ? (tag) => ({ note: 'From the terminal:', cmd: `oak release --repo ${repo} ${tag}` }) : () => null;
   // oak release deposits an existing tag with the oak its myst.yml pins.
-  const tagPin = async (run) => pinOf(yaml(await raw(repo, run.head_sha, joinPath(p.path, 'myst.yml'))).value);
+  const tagPin = (run) => pinAt(repo, run.head_sha, p.path);
 
   const s = {
     id,
@@ -368,11 +386,11 @@ export async function loadPaper(p, j) {
     const draft = (comments ?? []).map((c) => oak.DRAFT_COMMENT.exec(c.body ?? '')?.[1]).filter(Boolean).pop();
     const deposited = !!draft || !!ghRelease?.assets?.some((a) => a.name === oak.DEPOSITED_ASSET);
     if (deposited) {
-      s.state = { key: 'draft', text: `Zenodo draft for ${tag} waiting for Publish`, href: draft ?? `${zenodo.host}/me/uploads`, commands: [{ note: 'Its state, in a clone with the Zenodo token:', cmd: 'oak release status' }] };
+      s.state = { key: 'draft', text: `Zenodo draft for ${tag} waiting for Publish`, href: draft ?? `${zenodo.host}/me/uploads`, commands: [{ note: 'Its state, with the Zenodo token:', cmd: `oak release status --repo ${repo}` }] };
     } else {
       const pinned = await tagPin(latestPublish);
       s.state = isOldPin(pinned)
-        ? { key: 'terminal', text: `${tag} built, not deposited; it pins oak ${pinned}, older than the ${oak.DEPOSIT_MIN_VERSION} oak release needs, so release a new version once oak is upgraded`, href: latestPublish.html_url, bad: true, commands: [release(next)] }
+        ? { key: 'terminal', text: `${tag} built, not deposited; it pins oak ${pinned}, older than the ${oak.RELEASE_MIN_VERSION} oak release needs, so release a new version once oak is upgraded`, href: latestPublish.html_url, bad: true, commands: [release(next)] }
         : { key: 'terminal', text: `${tag} built; the deposit waits for oak release in the terminal`, href: latestPublish.html_url, commands: [release(tag)] };
     }
   } else if (doiPr) {
@@ -403,14 +421,20 @@ export async function loadPaper(p, j) {
     s.state = { key: 'nodeposit', text: `Tagged ${tagOnMain.name}; no Deposit version run found`, href: s.links.deposit };
   }
   s.state.commands = (s.state.commands ?? []).filter(Boolean);
-  if (s.oldPin && s.state.commands.some((c) => c.cmd.startsWith('oak release'))) s.state.commands.unshift({ note: `Pins oak ${pin}, older than ${oak.DEPOSIT_MIN_VERSION}; upgrade first:`, cmd: `oak upgrade --repo ${repo}` });
+  if (s.oldPin && s.state.commands.some((c) => c.cmd.startsWith('oak release'))) s.state.commands.unshift({ note: `Pins oak ${pin}, older than ${oak.RELEASE_MIN_VERSION}; upgrade first:`, cmd: `oak upgrade --repo ${repo}` });
   s.publishedOnZenodo = !!zenodo?.versions?.length;
   return { ...base, ...s };
+}
+
+/** Every paper, a few at a time: GitHub refuses too many requests at once (secondary limit). */
+export function loadPapers(j, onError) {
+  return pool(j.papers, 6, (p) => loadPaper(p, j).catch(onError ? (e) => onError(p, e) : (e) => Promise.reject(e)));
 }
 
 export const CHECKS_TEXT = {
   held: 'waiting for approval',
   none: 'not run',
+  queued: 'waiting to run',
   running: 'running',
   failing: 'failing',
   incomplete: 'missing Journal checks',
@@ -432,20 +456,19 @@ export function waitingOnEditors(j, papers) {
     }
     if (p.oldPin) {
       const upgrade = p.prs.find((pr) => pr.kind === 'upgrade');
-      add(name, `Pins oak ${p.pin}, older than the ${oak.DEPOSIT_MIN_VERSION} oak release needs: upgrade it`, upgrade?.url ?? p.links.myst, { cmd: `oak upgrade --repo ${p.repo}` });
+      add(name, `Pins oak ${p.pin}, older than the ${oak.RELEASE_MIN_VERSION} oak release needs: upgrade it`, upgrade?.url ?? p.links.myst, { cmd: `oak upgrade --repo ${p.repo}` });
     }
     for (const pr of p.prs) {
       if (pr.draft) continue;
       if (pr.heldRun) add(name, `PR #${pr.number}: runs waiting for approval`, pr.heldRun);
-      if (pr.newVersion !== undefined) add(name, `PR #${pr.number}: click New version on Zenodo before tagging`, pr.newVersion ?? pr.url, { pr: pr.url });
       if (pr.kind === 'upgrade') add(name, `Engine upgrade PR #${pr.number}: ${pr.noJournalChecks ? 'no checks ran: close and reopen it' : `checks ${CHECKS_TEXT[pr.checks]}`}`, pr.url);
       else if (pr.kind === 'author') {
         if (pr.gated.length && !pr.approved) add(name, `PR #${pr.number} needs code-owner review`, pr.url);
         else if (pr.checks === 'passing') add(name, `PR #${pr.number} checks pass: review and merge`, pr.url);
+        else if (pr.checks === 'queued') add(name, `PR #${pr.number}: checks waiting to run`, pr.url);
       }
     }
     if (p.publishedOnZenodo && !p.registered) add(name, 'Published, not in the registry', regEdit);
-    if (p.publishedOnZenodo && p.registered && !p.entry?.doi) add(name, 'Registry entry has no DOI', regEdit);
   }
   return items;
 }
