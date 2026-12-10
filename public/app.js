@@ -168,9 +168,9 @@ function prLine(pr) {
 
 const GROUPS = [
   ['fix', 'Failed or blocked'],
+  ['queued', 'Checks waiting to run'],
   ['approve', 'Approve, publish or deposit'],
   ['merge', 'Review and merge'],
-  ['queued', 'Checks waiting to run'],
   ['other', 'Upgrades and registry'],
 ];
 
