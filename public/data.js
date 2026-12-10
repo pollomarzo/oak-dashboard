@@ -18,17 +18,39 @@ export function setToken(t) {
   token = t || null;
 }
 
+// GitHub does not count a 304 answer to an authenticated If-None-Match request against the limit.
+// Entries keep the body as text so callers never share a mutable object.
+const etags = new Map();
+export const ghStats = { calls: 0, notModified: 0 };
+export const cacheBytes = () => [...etags].reduce((n, [k, v]) => n + k.length + v.etag.length + v.body.length, 0);
+
 async function gh(path) {
+  const key = (token ? 't ' : 'a ') + path;
+  const cached = etags.get(key);
   const headers = { Accept: 'application/vnd.github+json' };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch('https://api.github.com' + path, { headers });
+  if (cached) headers['If-None-Match'] = cached.etag;
+  // no-store keeps the browser cache from answering or revalidating on its own, which would hide
+  // the 304 from this code.
+  const res = await fetch('https://api.github.com' + path, { headers, cache: 'no-store' });
+  ghStats.calls++;
   const remaining = res.headers.get('x-ratelimit-remaining');
   if (remaining !== null) {
     rate.remaining = Number(remaining);
     rate.limit = Number(res.headers.get('x-ratelimit-limit'));
     rate.reset = Number(res.headers.get('x-ratelimit-reset'));
   }
-  if (res.ok) return res.json();
+  if (res.status === 304 && cached) {
+    ghStats.notModified++;
+    return JSON.parse(cached.body);
+  }
+  if (res.ok) {
+    const body = await res.text();
+    const etag = res.headers.get('etag');
+    if (etag) etags.set(key, { etag, body });
+    else etags.delete(key);
+    return JSON.parse(body);
+  }
   // 409: an empty repo has no refs.
   if (res.status === 404 || res.status === 409) return null;
   if (res.status === 401 && token) throw new FetchError('The GitHub login expired. Log in again.', 401);
