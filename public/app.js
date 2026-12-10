@@ -3,6 +3,7 @@ import { JOURNAL_RE, CHECKS_TEXT, FetchError, loadJournal, loadPapers, rate, set
 const TOKEN_KEY = 'oak.token';
 const OAUTH_KEY = 'oak.oauth';
 const SNAPSHOT_KEY = 'oak.snapshot';
+const FILTER_KEY = 'oak.filter';
 
 const store = {
   get(k) {
@@ -169,13 +170,22 @@ function todoGroups(waiting) {
   });
 }
 
-function paperRow(p) {
+// Which paper cards the editor opened or closed by hand, kept across refreshes.
+const toggled = new Map();
+
+function paperRow(p, todo) {
   const name = p.repo.split('/')[1];
   const head = h(
-    'div',
+    'summary',
     { class: 'paper-head' },
-    h('div', { class: 'paper-name' }, link(p.url, name), p.registered ? null : h('span', { class: 'tag' }, 'not in registry')),
-    stateBadge(p),
+    h('span', { class: 'paper-name' }, name, p.registered ? null : h('span', { class: 'tag' }, 'not in registry')),
+    h(
+      'span',
+      { class: 'paper-badges' },
+      todo ? h('span', { class: 'badge warn' }, `${todo} to do`) : null,
+      (p.prs ?? []).map((pr) => h('span', { class: `badge ${pr.noJournalChecks ? 'bad' : (CHECKS_CLASS[pr.checks] ?? '')}` }, `#${pr.number} ${pr.noJournalChecks ? 'no checks' : CHECKS_TEXT[pr.checks]}`)),
+      stateBadge(p),
+    ),
   );
   const body = [];
   if (p.error) {
@@ -197,10 +207,68 @@ function paperRow(p) {
     if (p.latestTag) facts.push(h('span', {}, `latest tag ${p.latestTag}`));
     if (p.pin) facts.push(p.oldPin ? h('span', { class: 'tag warn-tag', title: 'Too old for oak release; run oak upgrade' }, `oak ${p.pin}`) : h('span', {}, `oak ${p.pin}`));
     facts.push(link(p.links.reserveDoi, 'Reserve DOI'));
+    facts.push(link(p.url, 'repo'));
     body.push(h('p', { class: 'facts muted' }, facts.flatMap((f, i) => (i ? [' · ', f] : [f]))));
     if (p.prs.length) body.push(h('ul', { class: 'prs' }, p.prs.map(prLine)));
   }
-  return h('li', { class: 'paper' }, head, body);
+  const open = toggled.get(p.repo) ?? (todo > 0 || !!p.error || !!p.state?.bad);
+  const details = h('details', { open }, head, h('div', { class: 'paper-body' }, body));
+  details.addEventListener('toggle', () => toggled.set(p.repo, details.open));
+  return h('li', { class: 'paper' }, details);
+}
+
+function stateKey(p) {
+  return p.error ? 'error' : p.state.key;
+}
+
+function papersSection(j, papers, waiting) {
+  const todo = (p) => waiting.filter((w) => w.where === p.repo.split('/')[1]).length;
+  const needs = (p) => todo(p) > 0 || !!p.error;
+  const order = (p) => (needs(p) ? 0 : 1) * 2 + (p.registered ? 0 : 1);
+  const sorted = [...papers].sort((a, b) => order(a) - order(b) || a.repo.localeCompare(b.repo));
+
+  const states = new Map();
+  for (const p of sorted) states.set(stateKey(p), (states.get(stateKey(p)) ?? 0) + 1);
+  const filters = [
+    ['all', 'All', () => true],
+    ['todo', 'Waiting on editors', needs],
+    ['prs', 'Open PRs', (p) => !!p.prs?.length],
+    ...[...states.keys()].map((k) => [`state:${k}`, k === 'error' ? 'error' : labelFor(k), (p) => stateKey(p) === k]),
+  ].map(([key, label, test]) => ({ key, label, test, count: sorted.filter(test).length }));
+
+  let saved = {};
+  try {
+    const s = JSON.parse(store.get(FILTER_KEY) || 'null');
+    if (s?.journal === j.journal) saved = s;
+  } catch {}
+  let chosen = filters.find((f) => f.key === saved.filter && f.count) ?? filters[0];
+  const search = h('input', { type: 'search', class: 'search', placeholder: 'Find a paper', 'aria-label': 'Find a paper by name', value: saved.q ?? '', autocomplete: 'off', spellcheck: 'false' });
+  const buttons = filters
+    .filter((f) => f.count || f.key === 'all')
+    .map((f) => {
+      f.button = h('button', { type: 'button', class: 'chip', onclick: () => ((chosen = f), update()) }, f.label, ' ', h('span', { class: 'count' }, String(f.count)));
+      return f.button;
+    });
+  const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Show papers' }, buttons);
+  const list = h('div', {});
+
+  const update = () => {
+    store.set(FILTER_KEY, JSON.stringify({ journal: j.journal, filter: chosen.key, q: search.value }));
+    for (const f of filters) f.button?.setAttribute('aria-pressed', String(f === chosen));
+    const q = search.value.trim().toLowerCase();
+    const shown = sorted.filter((p) => chosen.test(p) && (!q || p.repo.toLowerCase().includes(q)));
+    list.replaceChildren(shown.length ? h('ul', { class: 'papers' }, shown.map((p) => paperRow(p, todo(p)))) : h('p', { class: 'muted' }, 'No paper matches.'));
+  };
+  search.addEventListener('input', update);
+  update();
+
+  return h(
+    'section',
+    {},
+    h('h2', {}, 'Papers'),
+    sorted.length ? [h('div', { class: 'filters' }, search, chips), list] : h('p', { class: 'muted' }, 'No papers found in the registry or among the owner\'s repos.'),
+    h('p', { class: 'muted small' }, `Papers come from registry/papers.yml and from the ${j.scanned} repos of ${j.journal.split('/')[0]} checked for a pins.yml that points at this journal.`),
+  );
 }
 
 function render(model, { cached = false } = {}) {
@@ -229,17 +297,7 @@ function render(model, { cached = false } = {}) {
 
   main.append(h('section', {}, h('h2', {}, 'Waiting on editors'), waiting.length ? todoGroups(waiting) : h('p', { class: 'muted' }, 'Nothing right now.')));
 
-  const order = (p) => (p.registered ? 0 : 1);
-  const sorted = [...papers].sort((a, b) => order(a) - order(b) || a.repo.localeCompare(b.repo));
-  main.append(
-    h(
-      'section',
-      {},
-      h('h2', {}, 'Papers'),
-      sorted.length ? h('ul', { class: 'papers' }, sorted.map(paperRow)) : h('p', { class: 'muted' }, 'No papers found in the registry or among the owner\'s repos.'),
-      h('p', { class: 'muted small' }, `Papers come from registry/papers.yml and from the ${j.scanned} repos of ${j.journal.split('/')[0]} checked for a pins.yml that points at this journal.`),
-    ),
-  );
+  main.append(papersSection(j, papers, waiting));
 
   $('updated').textContent = `${cached ? 'Cached' : 'Updated'} ${hhmm(new Date(at))}`;
   renderRate();
