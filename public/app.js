@@ -88,6 +88,23 @@ function renderAccount() {
 
 /* Rendering */
 
+function cmdBlock(cmd) {
+  const code = h('code', { class: 'cmd' }, cmd);
+  const button = h('button', { type: 'button', class: 'copy', 'aria-label': `Copy ${cmd}` }, 'Copy');
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      button.textContent = 'Copied';
+    } catch {
+      // No clipboard access: select the text for Ctrl+C.
+      getSelection().selectAllChildren(code);
+      button.textContent = 'Selected';
+    }
+    setTimeout(() => (button.textContent = 'Copy'), 1500);
+  });
+  return h('div', { class: 'cmd-row' }, code, button);
+}
+
 function stateBadge(p) {
   if (p.error) return h('span', { class: 'badge bad' }, 'error');
   const cls = p.state.bad ? 'bad' : p.state.ok ? 'ok' : ['approve', 'draft', 'terminal', 'doipr'].includes(p.state.key) ? 'warn' : '';
@@ -140,7 +157,7 @@ const GROUPS = [
 ];
 
 function todoItem(w) {
-  return h('li', {}, h('span', { class: 'where' }, w.where), ' ', link(w.href, w.text), w.pr ? [' ', link(w.pr, 'PR')] : null, w.run ? [' ', link(w.run, 'run')] : null, w.cmd ? h('code', { class: 'cmd' }, w.cmd) : null);
+  return h('li', {}, h('span', { class: 'where' }, w.where), ' ', link(w.href, w.text), w.pr ? [' ', link(w.pr, 'PR')] : null, w.run ? [' ', link(w.run, 'run')] : null, w.cmd ? cmdBlock(w.cmd) : null);
 }
 
 function todoGroups(waiting) {
@@ -173,7 +190,7 @@ function paperRow(p) {
         p.state.newVersion ? [' ', link(p.state.newVersion, 'click New version on Zenodo first')] : null,
       ),
     );
-    for (const c of p.state.commands ?? []) body.push(h('p', { class: 'muted small' }, c.note), h('code', { class: 'cmd' }, c.cmd));
+    for (const c of p.state.commands ?? []) body.push(h('p', { class: 'muted small' }, c.note), cmdBlock(c.cmd));
     const facts = [];
     facts.push(p.doi ? h('span', {}, 'DOI ', p.publishedOnZenodo ? link(p.zenodo.recordUrl, p.doi) : p.doi) : h('span', {}, 'no DOI'));
     if (p.sandbox) facts.push(h('span', { class: 'tag warn-tag', title: 'Zenodo sandbox DOI; run Reserve DOI with the sandbox off, or oak release reserve-doi, for a real one' }, 'sandbox'));
