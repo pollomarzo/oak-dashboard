@@ -444,34 +444,35 @@ export const CHECKS_TEXT = {
   passing: 'passing',
 };
 
-/** The editor to-do list across the journal and its papers. */
+/** The editor to-do list across the journal and its papers. `group`: fix, approve, merge, queued or other. */
 export function waitingOnEditors(j, papers) {
   const items = [];
-  const add = (where, text, href, extra = {}) => items.push({ where, text, href, ...extra });
-  if (j.site?.conclusion === 'failure') add('journal', 'Journal site build failed', j.site.url);
+  const add = (group, where, text, href, extra = {}) => items.push({ group, where, text, href, ...extra });
+  if (j.site?.conclusion === 'failure') add('fix', 'journal', 'Journal site build failed', j.site.url);
   const regEdit = `https://github.com/${j.journal}/edit/${j.branch}/${oak.REGISTRY_PATH}`;
   for (const p of papers) {
     const name = p.repo.split('/')[1];
     if (p.error) continue;
     if (['unlinked', 'failed', 'approve', 'draft', 'terminal', 'doipr'].includes(p.state.key)) {
       const cmd = p.state.commands.find((c) => c.cmd.startsWith('oak release'))?.cmd;
-      add(name, p.state.text, p.state.href, { run: p.state.run, cmd });
+      const group = p.state.bad ? 'fix' : p.state.key === 'doipr' ? 'merge' : 'approve';
+      add(group, name, p.state.text, p.state.href, { run: p.state.run, cmd });
     }
     if (p.oldPin) {
       const upgrade = p.prs.find((pr) => pr.kind === 'upgrade');
-      add(name, `Pins oak ${p.pin}, older than the ${oak.RELEASE_MIN_VERSION} oak release needs: upgrade it`, upgrade?.url ?? p.links.myst, { cmd: `oak upgrade --repo ${p.repo}` });
+      add('other', name, `Pins oak ${p.pin}, older than the ${oak.RELEASE_MIN_VERSION} oak release needs: upgrade it`, upgrade?.url ?? p.links.myst, { cmd: `oak upgrade --repo ${p.repo}` });
     }
     for (const pr of p.prs) {
       if (pr.draft) continue;
-      if (pr.heldRun) add(name, `PR #${pr.number}: runs waiting for approval`, pr.heldRun);
-      if (pr.kind === 'upgrade') add(name, `Engine upgrade PR #${pr.number}: ${pr.noJournalChecks ? 'no checks ran: close and reopen it' : `checks ${CHECKS_TEXT[pr.checks]}`}`, pr.url);
+      if (pr.heldRun) add('approve', name, `PR #${pr.number}: runs waiting for approval`, pr.heldRun);
+      if (pr.kind === 'upgrade') add(pr.noJournalChecks || pr.checks === 'failing' ? 'fix' : 'merge', name, `Engine upgrade PR #${pr.number}: ${pr.noJournalChecks ? 'no checks ran: close and reopen it' : `checks ${CHECKS_TEXT[pr.checks]}`}`, pr.url);
       else if (pr.kind === 'author') {
-        if (pr.gated.length && !pr.approved) add(name, `PR #${pr.number} needs code-owner review`, pr.url);
-        else if (pr.checks === 'passing') add(name, `PR #${pr.number} checks pass: review and merge`, pr.url);
-        else if (pr.checks === 'queued') add(name, `PR #${pr.number}: checks waiting to run`, pr.url);
+        if (pr.gated.length && !pr.approved) add('merge', name, `PR #${pr.number} needs code-owner review`, pr.url);
+        else if (pr.checks === 'passing') add('merge', name, `PR #${pr.number} checks pass: review and merge`, pr.url);
+        else if (pr.checks === 'queued') add('queued', name, `PR #${pr.number}: checks waiting to run`, pr.url);
       }
     }
-    if (p.publishedOnZenodo && !p.registered) add(name, 'Published, not in the registry', regEdit);
+    if (p.publishedOnZenodo && !p.registered) add('other', name, 'Published, not in the registry', regEdit);
   }
   return items;
 }

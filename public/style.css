@@ -97,8 +97,19 @@ main { padding-top: 16px; padding-bottom: 8px; }
 ul.todo, ul.papers, ul.prs { list-style: none; padding: 0; margin: 0; }
 ul.todo li {
   padding: 8px 12px; background: var(--surface); border: 1px solid var(--line);
-  border-left: 3px solid var(--warn); border-radius: 6px; margin-bottom: 6px;
+  border-left: 4px solid var(--edge, var(--line)); border-radius: 6px; margin-bottom: 6px;
 }
+.todo-group h3 { font-size: 0.95rem; margin: 1rem 0 0.4rem; display: flex; align-items: center; gap: 8px; }
+.todo-group:first-child h3 { margin-top: 0.2rem; }
+.count {
+  font-size: 0.78rem; font-weight: 600; min-width: 1.6em; padding: 0 6px; text-align: center;
+  border-radius: 999px; background: var(--edge-bg, var(--chip)); color: var(--edge, var(--muted));
+}
+.todo-fix { --edge: var(--bad); --edge-bg: var(--bad-bg); }
+.todo-approve { --edge: var(--warn); --edge-bg: var(--warn-bg); }
+.todo-merge { --edge: var(--ok); --edge-bg: var(--ok-bg); }
+.todo-queued, .todo-other { --edge: var(--muted); }
+.todo-fix ul.todo li { background: var(--bad-bg); }
 .where { font-weight: 600; margin-right: 4px; }
 
 li.paper { padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; margin-bottom: 8px; }

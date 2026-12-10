@@ -123,6 +123,27 @@ function prLine(pr) {
   return h('li', {}, link(pr.url, `#${pr.number}`), ` ${pr.title} `, h('span', { class: 'muted' }, `by ${pr.author}; ${notes.join('; ')}`), extra);
 }
 
+const GROUPS = [
+  ['fix', 'Failed or blocked'],
+  ['approve', 'Approve, publish or deposit'],
+  ['merge', 'Review and merge'],
+  ['queued', 'Checks waiting to run'],
+  ['other', 'Upgrades and registry'],
+];
+
+function todoItem(w) {
+  return h('li', {}, h('span', { class: 'where' }, w.where), ' ', link(w.href, w.text), w.pr ? [' ', link(w.pr, 'PR')] : null, w.run ? [' ', link(w.run, 'run')] : null, w.cmd ? h('code', { class: 'cmd' }, w.cmd) : null);
+}
+
+function todoGroups(waiting) {
+  return GROUPS.map(([key, label]) => {
+    // A snapshot cached before groups existed has none.
+    const items = waiting.filter((w) => (w.group ?? 'other') === key);
+    if (!items.length) return null;
+    return h('div', { class: `todo-group todo-${key}` }, h('h3', {}, label, ' ', h('span', { class: 'count' }, String(items.length))), h('ul', { class: 'todo' }, items.map(todoItem)));
+  });
+}
+
 function paperRow(p) {
   const name = p.repo.split('/')[1];
   const head = h(
@@ -181,22 +202,7 @@ function render(model, { cached = false } = {}) {
     ),
   );
 
-  main.append(
-    h(
-      'section',
-      {},
-      h('h2', {}, 'Waiting on editors'),
-      waiting.length
-        ? h(
-            'ul',
-            { class: 'todo' },
-            waiting.map((w) =>
-              h('li', {}, h('span', { class: 'where' }, w.where), ' ', link(w.href, w.text), w.pr ? [' ', link(w.pr, 'PR')] : null, w.run ? [' ', link(w.run, 'run')] : null, w.cmd ? h('code', { class: 'cmd' }, w.cmd) : null),
-            ),
-          )
-        : h('p', { class: 'muted' }, 'Nothing right now.'),
-    ),
-  );
+  main.append(h('section', {}, h('h2', {}, 'Waiting on editors'), waiting.length ? todoGroups(waiting) : h('p', { class: 'muted' }, 'Nothing right now.')));
 
   const order = (p) => (p.registered ? 0 : 1);
   const sorted = [...papers].sort((a, b) => order(a) - order(b) || a.repo.localeCompare(b.repo));
