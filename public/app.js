@@ -110,17 +110,25 @@ function labelFor(key) {
   }[key] ?? key;
 }
 
+const CHECKS_CLASS = { passing: 'ok', failing: 'bad', held: 'warn', incomplete: 'warn', queued: 'wait', running: 'wait' };
+
+function author(login) {
+  return login.endsWith('[bot]') || login === 'unknown' ? login : link(`https://github.com/${login}`, `@${login}`);
+}
+
 function prLine(pr) {
-  const notes = [];
-  if (pr.draft) notes.push('draft');
-  if (pr.kind === 'doi') notes.push('DOI PR');
-  if (pr.kind === 'upgrade') notes.push('engine upgrade');
-  if (!pr.noJournalChecks) notes.push(`checks ${CHECKS_TEXT[pr.checks]}`);
-  if (pr.gated.length) notes.push(pr.approved ? 'code owner approved' : `needs code-owner review (${pr.gated.length === 1 ? pr.gated[0] : `${pr.gated.length} gated files`})`);
-  if (pr.noJournalChecks) notes.push('no checks ran: close and reopen it');
-  const extra = [];
-  if (pr.heldRun) extra.push(' ', link(pr.heldRun, 'approve runs'));
-  return h('li', {}, link(pr.url, `#${pr.number}`), ` ${pr.title} `, h('span', { class: 'muted' }, `by ${pr.author}; ${notes.join('; ')}`), extra);
+  const tags = [];
+  tags.push(
+    pr.noJournalChecks
+      ? h('span', { class: 'badge bad' }, 'no checks ran: close and reopen it')
+      : h('span', { class: `badge ${CHECKS_CLASS[pr.checks] ?? ''}` }, `checks ${CHECKS_TEXT[pr.checks]}`),
+  );
+  if (pr.heldRun) tags.push(link(pr.heldRun, 'approve runs'));
+  if (pr.gated.length) tags.push(pr.approved ? h('span', { class: 'badge ok' }, 'code owner approved') : h('span', { class: 'badge warn' }, `needs code-owner review (${pr.gated.length === 1 ? pr.gated[0] : `${pr.gated.length} gated files`})`));
+  if (pr.draft) tags.push(h('span', { class: 'tag' }, 'draft'));
+  if (pr.kind === 'doi') tags.push(h('span', { class: 'tag' }, 'DOI PR'));
+  if (pr.kind === 'upgrade') tags.push(h('span', { class: 'tag' }, 'engine upgrade'));
+  return h('li', {}, h('div', {}, link(pr.url, `#${pr.number}`), ` ${pr.title}`), h('div', { class: 'pr-meta' }, h('span', { class: 'muted' }, 'by ', author(pr.author)), tags));
 }
 
 const GROUPS = [

@@ -133,7 +133,10 @@ code.cmd {
   font: 0.85rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; white-space: pre;
 }
 ul.prs { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
-ul.prs li { font-size: 0.9rem; padding: 2px 0; }
+ul.prs li { font-size: 0.9rem; padding: 4px 0; }
+ul.prs li + li { border-top: 1px dashed var(--line); }
+.pr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 2px; }
+.badge.wait { background: var(--chip); color: var(--text); border: 1px dashed var(--muted); }
 
 .picker { max-width: 560px; padding-top: 24px; }
 .picker form { margin: 16px 0; }
